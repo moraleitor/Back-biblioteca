@@ -9,7 +9,8 @@ import jwt
 from fastapi import Header, HTTPException
 
 ALGORITHM = "HS256"
-TOKEN_HOURS = 8
+TOKEN_HOURS = int(os.getenv("TOKEN_HOURS", str(24 * 30)))  # la sesión dura 30 días
+COOKIE_NAME = "biblioteca_session"
 ITERATIONS = 120_000
 
 

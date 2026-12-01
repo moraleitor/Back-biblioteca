@@ -1,11 +1,12 @@
 import io
+import os
 import shutil
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw, ImageFont
 
-from common import registry
+from common import registry, store
 from services.ai.app import create_app as ai_app
 from services.auth.app import create_app as auth_app
 from services.backup.app import create_app as backup_app
@@ -17,19 +18,33 @@ from services.ocr.app import create_app as ocr_app
 HAS_TESSERACT = shutil.which("tesseract") is not None
 
 
+PG_URL = os.getenv("PG_TEST_URL")  # si existe, las pruebas corren contra PostgreSQL real
+
+
+def _reset_postgres():
+    import psycopg
+    with psycopg.connect(PG_URL, autocommit=True) as c:
+        c.execute("DROP TABLE IF EXISTS users, books, pages, highlights, snapshots CASCADE")
+
+
 @pytest.fixture
-def apps(tmp_path):
+def apps(tmp_path, monkeypatch):
+    if PG_URL:
+        _reset_postgres()
+        monkeypatch.setenv("DATABASE_URL", PG_URL)
+    p = (lambda n: None) if PG_URL else (lambda n: str(tmp_path / f"{n}.db"))
     built = {
-        "auth": auth_app(str(tmp_path / "auth.db")),
-        "library": library_app(str(tmp_path / "library.db")),
-        "notes": notes_app(str(tmp_path / "notes.db")),
+        "auth": auth_app(p("auth")),
+        "library": library_app(p("library")),
+        "notes": notes_app(p("notes")),
         "ocr": ocr_app(),
         "ai": ai_app(),
-        "backup": backup_app(str(tmp_path / "backup.db")),
+        "backup": backup_app(p("backup")),
     }
     registry.use_apps(built)
     yield built
     registry._transports.clear()
+    store.close_all()
 
 
 @pytest.fixture

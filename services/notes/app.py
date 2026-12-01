@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 
 from common import registry
 from common.security import current_user_id
-from common.store import Db, default_path, now
+from common.store import Db, IntegrityError, now
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS highlights (
@@ -35,7 +35,7 @@ class NoteUpdate(BaseModel):
 
 
 def create_app(db_path: str | None = None) -> FastAPI:
-    db = Db(db_path or default_path("notes"), SCHEMA)
+    db = Db(db_path, SCHEMA, "notes")
     app = FastAPI(title="Servicio de notas")
 
     async def fetch_page(page_id: int, authorization: str | None) -> dict:

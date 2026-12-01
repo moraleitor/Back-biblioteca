@@ -78,3 +78,11 @@ El backend es un contenedor Docker (`python run_all.py`): el gateway escucha en 
 
 ### Modo demo en Vercel
 `app.py` junta los 7 servicios en un solo proceso (conectados en memoria con `registry.use_apps`). Solo para demo: los datos viven en `/tmp` y se pierden al reiniciar la función, y sin Tesseract el escaneo responde 503. Para producción real usa el Dockerfile.
+
+## Base de datos (PostgreSQL / Supabase) y sesión
+
+- Con `DATABASE_URL` definida (cadena de conexión de Supabase, preferiblemente la del *pooler*), todos los
+  servicios guardan sus datos en esa base PostgreSQL y las tablas se crean solas. Sin ella usan SQLite local.
+- `PG_TEST_URL=postgresql://… pytest` ejecuta la misma batería de pruebas contra PostgreSQL real.
+- El inicio de sesión guarda una cookie `httpOnly` (30 días). Variables: `COOKIE_SECURE` (1 por defecto),
+  `COOKIE_SAMESITE` (`none` por defecto; usa `lax` en local) y `CORS_ORIGINS` con los orígenes del frontend.

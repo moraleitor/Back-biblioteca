@@ -6,7 +6,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, Response, Uploa
 from fastapi.middleware.cors import CORSMiddleware
 
 from common import registry
-from common.security import bearer_token, decode_token
+from common.security import COOKIE_NAME, TOKEN_HOURS, decode_token
 
 SERVICES = ["auth", "library", "notes", "ocr", "ai", "backup"]
 PUBLIC = {("auth", "register"), ("auth", "login")}
@@ -15,8 +15,35 @@ METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 
 def create_app() -> FastAPI:
     app = FastAPI(title="API Gateway – Tu biblioteca física en digital")
-    origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",")]
-    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"])
+    # Con cookies (credentials) el navegador exige orígenes explícitos, no "*".
+    origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip() and o.strip() != "*"]
+    origins.append("https://ui-biblioteca.vercel.app")
+    app.add_middleware(CORSMiddleware, allow_origins=origins,
+                       allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+                       allow_credentials=True, allow_methods=["*"],
+                       allow_headers=["Authorization", "Content-Type", "X-Requested-With"])
+
+    def auth_header(request: Request) -> str:
+        """Devuelve el encabezado Authorization: del propio encabezado o de la cookie de sesión.
+
+        La cookie por sí sola no basta en peticiones que modifican datos: se exige además el
+        encabezado X-Requested-With (fuerza una comprobación CORS previa y evita CSRF)."""
+        header = request.headers.get("authorization")
+        if header and header.lower().startswith("bearer "):
+            decode_token(header.split(" ", 1)[1].strip())
+            return header
+        cookie = request.cookies.get(COOKIE_NAME)
+        if not cookie:
+            raise HTTPException(401, "Falta el token de autenticación")
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not request.headers.get("x-requested-with"):
+            raise HTTPException(403, "Petición no permitida")
+        decode_token(cookie)
+        return f"Bearer {cookie}"
+
+    def set_session(response: Response, token: str) -> None:
+        response.set_cookie(COOKIE_NAME, token, max_age=TOKEN_HOURS * 3600, httponly=True,
+                            secure=os.getenv("COOKIE_SECURE", "1") == "1",
+                            samesite=os.getenv("COOKIE_SAMESITE", "none"), path="/")
 
     @app.get("/health")
     async def health():
@@ -32,8 +59,7 @@ def create_app() -> FastAPI:
     @app.post("/api/scan", status_code=201)
     async def scan(request: Request, file: UploadFile = File(...), book_id: int = Form(...),
                    page_number: int | None = Form(default=None)):
-        auth = request.headers.get("authorization")
-        decode_token(bearer_token(auth))
+        auth = auth_header(request)
         headers = registry.forward_headers(auth)
         raw = await file.read()
         try:
@@ -59,19 +85,28 @@ def create_app() -> FastAPI:
             raise HTTPException(page.status_code, page.json().get("detail", "No se pudo guardar la página"))
         return {"page": page.json(), "ocr": {"confidence": result["confidence"], "language": result["language"]}}
 
+    @app.post("/api/auth/logout")
+    async def logout(response: Response):
+        response.delete_cookie(COOKIE_NAME, path="/", secure=os.getenv("COOKIE_SECURE", "1") == "1",
+                               samesite=os.getenv("COOKIE_SAMESITE", "none"))
+        return {"ok": True}
+
     @app.api_route("/api/{service}/{path:path}", methods=METHODS)
     async def proxy(service: str, path: str, request: Request):
         if service not in SERVICES:
             raise HTTPException(404, "Servicio desconocido")
+        headers = {k: v for k, v in request.headers.items() if k.lower() == "content-type"}
         if (service, path) not in PUBLIC:
-            decode_token(bearer_token(request.headers.get("authorization")))
-        headers = {k: v for k, v in request.headers.items() if k.lower() in ("authorization", "content-type")}
+            headers["authorization"] = auth_header(request)
         try:
             async with registry.client(service, timeout=60) as c:
                 r = await c.request(request.method, "/" + path, params=dict(request.query_params),
                                     content=await request.body(), headers=headers)
         except Exception:
             raise HTTPException(503, f"El servicio {service} no está disponible")
-        return Response(content=r.content, status_code=r.status_code, media_type=r.headers.get("content-type"))
+        out = Response(content=r.content, status_code=r.status_code, media_type=r.headers.get("content-type"))
+        if (service, path) == ("auth", "login") and r.status_code == 200:
+            set_session(out, r.json()["access_token"])
+        return out
 
     return app

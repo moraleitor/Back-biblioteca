@@ -1,11 +1,10 @@
 """Servicio de biblioteca: libros y páginas con texto editable, más búsqueda."""
-import sqlite3
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from common.security import current_user_id
-from common.store import Db, default_path, now
+from common.store import Db, IntegrityError, now
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS books (
@@ -48,7 +47,7 @@ class PageUpdate(BaseModel):
 
 
 def create_app(db_path: str | None = None) -> FastAPI:
-    db = Db(db_path or default_path("library"), SCHEMA)
+    db = Db(db_path, SCHEMA, "library")
     app = FastAPI(title="Servicio de biblioteca")
 
     def own_book(book_id: int, user_id: int) -> dict:
@@ -110,7 +109,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
                 "INSERT INTO pages (book_id, user_id, page_number, text, source, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
                 (book_id, uid, number, body.text, body.source, stamp, stamp),
             )
-        except sqlite3.IntegrityError:
+        except IntegrityError:
             raise HTTPException(409, f"La página {number} ya existe en este libro")
         return own_page(pid, uid)
 

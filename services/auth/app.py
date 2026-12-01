@@ -1,12 +1,11 @@
 """Servicio de autenticación: registro, inicio de sesión y perfil."""
 import re
-import sqlite3
 
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from common.security import create_token, current_user_id, hash_password, verify_password
-from common.store import Db, default_path, now
+from common.store import Db, IntegrityError, now
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -32,7 +31,7 @@ class LoginIn(BaseModel):
 
 
 def create_app(db_path: str | None = None) -> FastAPI:
-    db = Db(db_path or default_path("auth"), SCHEMA)
+    db = Db(db_path, SCHEMA, "auth")
     app = FastAPI(title="Servicio de autenticación")
 
     @app.get("/health")
@@ -49,7 +48,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
                 "INSERT INTO users (email, name, password_hash, created_at) VALUES (?,?,?,?)",
                 (email, body.name.strip(), hash_password(body.password), now()),
             )
-        except sqlite3.IntegrityError:
+        except IntegrityError:
             raise HTTPException(409, "Ya existe una cuenta con ese correo")
         return {"id": uid, "email": email, "name": body.name.strip()}
 

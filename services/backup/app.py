@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 
 from common import registry
 from common.security import current_user_id
-from common.store import Db, default_path, now
+from common.store import Db, IntegrityError, now
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS snapshots (
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS snapshots (
 
 
 def create_app(db_path: str | None = None) -> FastAPI:
-    db = Db(db_path or default_path("backup"), SCHEMA)
+    db = Db(db_path, SCHEMA, "backup")
     app = FastAPI(title="Servicio de respaldo")
 
     async def call(service: str, method: str, path: str, authorization: str | None, **kw):
