@@ -48,13 +48,17 @@ def create_app() -> FastAPI:
     @app.get("/health")
     async def health():
         status = {}
+        database = "desconocida"
         for name in SERVICES:
             try:
                 async with registry.client(name, timeout=3) as c:
-                    status[name] = "ok" if (await c.get("/health")).status_code == 200 else "error"
+                    r = await c.get("/health")
+                    status[name] = "ok" if r.status_code == 200 else "error"
+                    if name == "auth" and r.status_code == 200:
+                        database = r.json().get("db", database)
             except Exception:
                 status[name] = "down"
-        return {"status": "ok" if all(v == "ok" for v in status.values()) else "degraded", "services": status}
+        return {"status": "ok" if all(v == "ok" for v in status.values()) else "degraded", "database": database, "services": status}
 
     @app.post("/api/scan", status_code=201)
     async def scan(request: Request, file: UploadFile = File(...), book_id: int = Form(...),

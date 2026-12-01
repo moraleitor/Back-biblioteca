@@ -36,7 +36,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "service": "auth"}
+        return {"status": "ok", "service": "auth", "db": db.kind}
 
     @app.post("/register", status_code=201)
     def register(body: RegisterIn):

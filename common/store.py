@@ -44,12 +44,18 @@ class Db:
         self.lock = threading.Lock()
         Db.instances.add(self)
         self.pg_url = database_url() if path is None else None
+        self.conn = None
+        if self.pg_url and psycopg is None:
+            self.pg_url = None
         if self.pg_url:
-            if psycopg is None:
-                raise RuntimeError("DATABASE_URL requiere instalar psycopg[binary]")
-            self.conn = None
+            try:
+                with self.lock:
+                    self._pg()
+            except psycopg.OperationalError as e:  # sin base: seguir en SQLite en vez de caer
+                print(f"[DB_FALLBACK] No se pudo conectar a PostgreSQL ({service}): {e}", flush=True)
+                self.pg_url = None
+        if self.pg_url:
             with self.lock:
-                self._pg()
                 for stmt in [s for s in to_postgres(schema).split(";") if s.strip()]:
                     try:  # las tablas ya existen en Supabase: si el rol no es dueño, se ignora
                         self.conn.execute(stmt)
@@ -65,6 +71,10 @@ class Db:
         with self.lock:
             self.conn.executescript(schema)
             self.conn.commit()
+
+    @property
+    def kind(self) -> str:
+        return "postgres" if self.pg_url else "sqlite"
 
     # ---- PostgreSQL ----
     def _pg(self):
