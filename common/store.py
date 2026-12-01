@@ -51,8 +51,11 @@ class Db:
             with self.lock:
                 self._pg()
                 for stmt in [s for s in to_postgres(schema).split(";") if s.strip()]:
-                    self.conn.execute(stmt)
-                self.conn.commit()
+                    try:  # las tablas ya existen en Supabase: si el rol no es dueño, se ignora
+                        self.conn.execute(stmt)
+                        self.conn.commit()
+                    except psycopg.errors.InsufficientPrivilege:
+                        self.conn.rollback()
             return
         path = path or default_path(service)
         if path != ":memory:":
