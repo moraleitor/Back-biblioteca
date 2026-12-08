@@ -23,7 +23,7 @@ PG_URL = os.getenv("PG_TEST_URL")  # si existe, las pruebas corren contra Postgr
 
 def _reset_postgres():
     import psycopg
-    with psycopg.connect(PG_URL, autocommit=True) as c:
+    with psycopg.connect(os.getenv("PG_RESET_URL", PG_URL), autocommit=True) as c:
         c.execute("DROP TABLE IF EXISTS users, books, pages, highlights, snapshots CASCADE")
 
 

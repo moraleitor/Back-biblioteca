@@ -86,3 +86,6 @@ El backend es un contenedor Docker (`python run_all.py`): el gateway escucha en 
 - `PG_TEST_URL=postgresql://… pytest` ejecuta la misma batería de pruebas contra PostgreSQL real.
 - El inicio de sesión guarda una cookie `httpOnly` (30 días). Variables: `COOKIE_SECURE` (1 por defecto),
   `COOKIE_SAMESITE` (`none` por defecto; usa `lax` en local) y `CORS_ORIGINS` con los orígenes del frontend.
+- También acepta la URL HTTPS de la función `sql-proxy` de Supabase en `DATABASE_URL` junto con `DB_PROXY_SECRET`
+  (útil en Vercel, donde no hay IPv6 y el pooler puede no resolverse). `/health` indica la base en uso
+  (`supabase`, `postgres` o `sqlite`).
