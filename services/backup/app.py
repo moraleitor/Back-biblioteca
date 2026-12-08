@@ -94,9 +94,12 @@ def create_app(db_path: str | None = None) -> FastAPI:
             new_page = page_map.get(h["page_id"])
             if new_page is None:
                 continue
-            await call("notes", "POST", f"/pages/{new_page}/highlights", authorization,
-                       json={"start": h["start"], "end": h["end"], "color": h["color"], "note": h["note"]})
-            restored_hl += 1
+            try:
+                await call("notes", "POST", f"/pages/{new_page}/highlights", authorization,
+                           json={"start": h["start"], "end": h["end"], "color": h["color"], "note": h["note"]})
+                restored_hl += 1
+            except HTTPException:  # un subrayado inválido no debe tumbar toda la restauración
+                continue
         return {"books": books, "pages": pages, "highlights": restored_hl}
 
     return app

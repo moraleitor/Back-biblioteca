@@ -1,5 +1,6 @@
 """Servicio de autenticación: registro, inicio de sesión y perfil."""
 import re
+import time
 
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -30,8 +31,12 @@ class LoginIn(BaseModel):
     password: str
 
 
+MAX_FAILS, WINDOW = 8, 15 * 60  # intentos fallidos por correo en 15 minutos
+
+
 def create_app(db_path: str | None = None) -> FastAPI:
     db = Db(db_path, SCHEMA, "auth")
+    fails: dict[str, list[float]] = {}
     app = FastAPI(title="Servicio de autenticación")
 
     @app.get("/health")
@@ -54,9 +59,15 @@ def create_app(db_path: str | None = None) -> FastAPI:
 
     @app.post("/login")
     def login(body: LoginIn):
-        user = db.one("SELECT * FROM users WHERE email = ?", (body.email.strip().lower(),))
+        email = body.email.strip().lower()
+        recent = [t for t in fails.get(email, []) if time.time() - t < WINDOW]
+        if len(recent) >= MAX_FAILS:
+            raise HTTPException(429, "Demasiados intentos. Espera unos minutos e inténtalo de nuevo")
+        user = db.one("SELECT * FROM users WHERE email = ?", (email,))
         if not user or not verify_password(body.password, user["password_hash"]):
+            fails[email] = recent + [time.time()]
             raise HTTPException(401, "Correo o contraseña incorrectos")
+        fails.pop(email, None)
         return {"access_token": create_token(user["id"], user["email"]), "token_type": "bearer"}
 
     @app.get("/me")

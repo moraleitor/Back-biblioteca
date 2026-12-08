@@ -136,11 +136,12 @@ def create_app(db_path: str | None = None) -> FastAPI:
     # ---- búsqueda y exportación ----
     @app.get("/search")
     def search(q: str = Query(min_length=2, max_length=100), uid: int = Depends(current_user_id)):
-        like = f"%{q.lower()}%"
+        escaped = q.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like = f"%{escaped}%"
         rows = db.all(
             """SELECT p.id AS page_id, p.page_number, p.text, b.id AS book_id, b.title
                FROM pages p JOIN books b ON b.id = p.book_id
-               WHERE p.user_id = ? AND LOWER(p.text) LIKE ? ORDER BY b.id, p.page_number LIMIT 50""",
+               WHERE p.user_id = ? AND LOWER(p.text) LIKE ? ESCAPE '\\' ORDER BY b.id, p.page_number LIMIT 50""",
             (uid, like),
         )
         results = []

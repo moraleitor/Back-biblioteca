@@ -1,6 +1,7 @@
 """API Gateway: punto único de entrada. Verifica el token, enruta a cada microservicio
 y orquesta el flujo «foto → texto → página de la biblioteca»."""
 import os
+import re
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +15,8 @@ METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 
 
 def create_app() -> FastAPI:
+    if os.getenv("VERCEL") and not os.getenv("JWT_SECRET"):
+        raise RuntimeError("Falta JWT_SECRET en producción: sin él los tokens serían falsificables")
     app = FastAPI(title="API Gateway – Tu biblioteca física en digital")
     # Con cookies (credentials) el navegador exige orígenes explícitos, no "*".
     origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip() and o.strip() != "*"]
@@ -95,6 +98,22 @@ def create_app() -> FastAPI:
                                samesite=os.getenv("COOKIE_SAMESITE", "none"))
         return {"ok": True}
 
+    async def notes_call(method: str, path: str, auth: str, **kw) -> None:
+        """Orquestación entre servicios; si notas no responde, no se rompe la operación principal."""
+        try:
+            async with registry.client("notes", timeout=15) as c:
+                await c.request(method, path, headers=registry.forward_headers(auth), **kw)
+        except Exception:
+            pass
+
+    async def book_page_ids(book_id: str, auth: str) -> list[int]:
+        try:
+            async with registry.client("library", timeout=15) as c:
+                r = await c.get(f"/books/{book_id}/pages", headers=registry.forward_headers(auth))
+            return [p["id"] for p in r.json()] if r.status_code == 200 else []
+        except Exception:
+            return []
+
     @app.api_route("/api/{service}/{path:path}", methods=METHODS)
     async def proxy(service: str, path: str, request: Request):
         if service not in SERVICES:
@@ -102,12 +121,27 @@ def create_app() -> FastAPI:
         headers = {k: v for k, v in request.headers.items() if k.lower() == "content-type"}
         if (service, path) not in PUBLIC:
             headers["authorization"] = auth_header(request)
+        body = await request.body()
+        doomed = []
+        m_book = re.fullmatch(r"books/(\d+)", path)
+        if service == "library" and request.method == "DELETE" and m_book:
+            doomed = await book_page_ids(m_book.group(1), headers["authorization"])
         try:
             async with registry.client(service, timeout=60) as c:
                 r = await c.request(request.method, "/" + path, params=dict(request.query_params),
-                                    content=await request.body(), headers=headers)
+                                    content=body, headers=headers)
         except Exception:
             raise HTTPException(503, f"El servicio {service} no está disponible")
+        if service == "library" and r.status_code < 300:
+            m_page = re.fullmatch(r"pages/(\d+)", path)
+            if request.method == "DELETE" and m_book:  # libro borrado: limpiar subrayados de sus páginas
+                for pid in doomed:
+                    await notes_call("DELETE", f"/pages/{pid}/highlights", headers["authorization"])
+            elif request.method == "DELETE" and m_page:
+                await notes_call("DELETE", f"/pages/{m_page.group(1)}/highlights", headers["authorization"])
+            elif request.method == "PUT" and m_page:  # texto editado: reubicar/limpiar subrayados
+                await notes_call("POST", f"/pages/{m_page.group(1)}/reconcile", headers["authorization"],
+                                 json={"text": r.json().get("text", "")})
         out = Response(content=r.content, status_code=r.status_code, media_type=r.headers.get("content-type"))
         if (service, path) == ("auth", "login") and r.status_code == 200:
             set_session(out, r.json()["access_token"])

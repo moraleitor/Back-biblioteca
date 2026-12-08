@@ -30,6 +30,10 @@ class HighlightIn(BaseModel):
     note: str = Field(default="", max_length=1000)
 
 
+class Reconcile(BaseModel):
+    text: str = Field(max_length=50_000)
+
+
 class NoteUpdate(BaseModel):
     note: str = Field(max_length=1000)
 
@@ -66,6 +70,10 @@ def create_app(db_path: str | None = None) -> FastAPI:
             raise HTTPException(422, "El fin del subrayado debe ser mayor que el inicio")
         if body.end > len(page["text"]):
             raise HTTPException(422, "El subrayado se sale del texto de la página")
+        clash = db.one('SELECT id FROM highlights WHERE page_id = ? AND user_id = ? AND start < ? AND "end" > ?',
+                       (page_id, uid, body.end, body.start))
+        if clash:
+            raise HTTPException(409, "Ese fragmento se cruza con otro subrayado")
         hid = db.execute(
             'INSERT INTO highlights (user_id, page_id, start, "end", color, note, snippet, created_at) VALUES (?,?,?,?,?,?,?,?)',
             (uid, page_id, body.start, body.end, body.color, body.note, page["text"][body.start : body.end], now()),
@@ -76,6 +84,37 @@ def create_app(db_path: str | None = None) -> FastAPI:
     def page_highlights(page_id: int, uid: int = Depends(current_user_id)):
         rows = db.all('SELECT * FROM highlights WHERE page_id = ? AND user_id = ? ORDER BY start', (page_id, uid))
         return [out(r) for r in rows]
+
+    @app.delete("/pages/{page_id}/highlights", status_code=204)
+    def delete_page_highlights(page_id: int, uid: int = Depends(current_user_id)):
+        """Borra los subrayados de una página (la usa el gateway al eliminar páginas/libros)."""
+        db.execute("DELETE FROM highlights WHERE page_id = ? AND user_id = ?", (page_id, uid))
+
+    @app.post("/pages/{page_id}/reconcile")
+    def reconcile(page_id: int, body: Reconcile, uid: int = Depends(current_user_id)):
+        """Tras editar el texto de una página: reubica cada subrayado donde sigue su fragmento
+        y elimina los que ya no existen en el texto."""
+        kept = moved = removed = 0
+        taken: list[tuple[int, int]] = []
+        for h in db.all('SELECT * FROM highlights WHERE page_id = ? AND user_id = ? ORDER BY start', (page_id, uid)):
+            if body.text[h["start"]:h["end"]] == h["snippet"]:
+                start, end = h["start"], h["end"]
+            else:
+                idx = body.text.find(h["snippet"])
+                while idx >= 0 and any(idx < e and idx + len(h["snippet"]) > st for st, e in taken):
+                    idx = body.text.find(h["snippet"], idx + 1)
+                if idx < 0:
+                    db.execute("DELETE FROM highlights WHERE id = ?", (h["id"],))
+                    removed += 1
+                    continue
+                start, end = idx, idx + len(h["snippet"])
+                db.execute('UPDATE highlights SET start = ?, "end" = ? WHERE id = ?', (start, end, h["id"]))
+                moved += 1
+                taken.append((start, end))
+                continue
+            kept += 1
+            taken.append((start, end))
+        return {"kept": kept, "moved": moved, "removed": removed}
 
     @app.get("/highlights")
     def all_highlights(page_id: int | None = Query(default=None), uid: int = Depends(current_user_id)):
